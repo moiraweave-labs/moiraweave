@@ -34,25 +34,30 @@ messages, runs, events, cancellation, health, and artifacts. Agent runtimes such
 as Hermes, OpenClaw, or LangGraph keep their own reasoning loop, memory, tools,
 and configuration semantics.
 
-## For platform users
+## Try the demo agent
 
-You usually do not need to clone this repository directly.
+Use Git, uv and Docker with Compose. The PyPI release 0.3.1 lacks
+`moira up`. This command replaces any existing uv installation of the CLI
+with a tested revision that binds local services to 127.0.0.1. No provider key is needed.
 
-Use the CLI instead. The fastest local path is:
+```bash
+uv tool install --force --python 3.13 git+https://github.com/moiraweave-labs/moiraweave-cli.git@ce2987d1df9dd62719e22ce5fbec80a3f381c1b3
+mkdir my-moiraweave-workspace
+cd my-moiraweave-workspace
+moira up
+moira agent chat demo-agent "hello" --watch
+```
 
-1. `uv tool install moiraweave-cli`
-2. `moira up`
-3. Open `http://localhost:3000`
+Open [Agent Console](http://localhost:3000/agents) with `admin` /
+`demo-password` for local testing. The demo echoes the message and writes
+`demo-reply.json`. Open the run to inspect its events and artifact.
 
-PyPI is only needed for that convenient CLI installation path and for publishing
-the optional Python packages in this repository. The running platform itself is
-started from Docker/Compose or Helm using GHCR images and the OCI Helm chart, so
-API Gateway, worker, UI, Postgres, Redis, Qdrant, workloads, and Kubernetes
-deployments do not depend on PyPI being available at runtime.
+Run `moira doctor` to diagnose startup issues. To stop the demo and retain
+its data, run this from the workspace. Restart with `moira up`.
 
-`moira up` initializes a workspace if needed, creates a no-secret demo agent
-when there are no workloads, starts API, worker, Postgres, Redis, Qdrant, UI,
-and workload services, then registers deployment records.
+```bash
+docker compose -f docker-compose.yml -f .moiraweave/deploy/docker-compose.workloads.yml down
+```
 
 Local development auth uses `DEMO_AUTH_ENABLED=true`, `DEMO_USERNAME`,
 `DEMO_PASSWORD`, and `DEMO_ROLE` as a bootstrap path. Staging and production
