@@ -7,9 +7,16 @@
 [![Docs](https://img.shields.io/badge/docs-live-blue)](https://moiraweave-labs.github.io/moiraweave-docs/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](pyproject.toml)
 
-Self-hosted AI workload and agent operations platform. MoiraWeave gives teams a
-single control plane to deploy, chat with, observe, cancel, and operate agents,
-model services, and pipelines.
+MoiraWeave gives teams a shared place to run and troubleshoot AI workloads
+on their own infrastructure. Use the same API and dashboard to chat with
+agents, submit pipeline runs and inspect results.
+
+[Try the demo](#try-the-demo-agent) · [Connect Ollama](examples/workloads/ollama/README.md) · [Read the docs](https://moiraweave-labs.github.io/moiraweave-docs/)
+
+![The agent console showing a two-turn conversation with a local model](assets/conversation.png)
+
+In this session a local model summarizes a batch of jobs and answers a
+follow-up question. Each reply links to its own execution record.
 
 ## Scope
 
@@ -49,8 +56,10 @@ moira agent chat demo-agent "hello" --watch
 ```
 
 Open [Agent Console](http://localhost:3000/agents) with `admin` /
-`demo-password` for local testing. The demo echoes the message and writes
-`demo-reply.json`. Open the run to inspect its events and artifact.
+`demo-password` for local testing. The demo echoes the message and registers metadata for
+`demo-reply.json`. Choose **Inspect** to see events and artifact details.
+
+For a model-generated reply, [connect Ollama](https://moiraweave-labs.github.io/moiraweave-docs/local-assistant/).
 
 Run `moira doctor` to diagnose startup issues. To stop the demo and retain
 its data, run this from the workspace. Restart with `moira up`.

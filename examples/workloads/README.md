@@ -11,3 +11,4 @@ tools, memory, provider configuration, and runtime-native channels.
 - `hermes`: managed Hermes Agent runtime with HTTP health probes.
 - `openclaw`: managed OpenClaw Gateway runtime with TCP probes and RPC health.
 - `external-hermes`: externally deployed Hermes runtime supervised by endpoint.
+- [Ollama](ollama/README.md) runs a local chat assistant with six turns of session memory.

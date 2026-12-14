@@ -1,0 +1,20 @@
+apiVersion: moiraweave.io/v1alpha1
+kind: Workload
+metadata:
+  name: local-assistant
+spec:
+  type: agent-service
+  deployment:
+    mode: external
+  endpoint: http://host.docker.internal:18765
+  execution:
+    mode: session
+    timeoutSeconds: 240
+  agent:
+    adapter: generic-http
+    messagePath: /message
+    statusPath: /health
+    toolOwnership: runtime
+    exposedChannels: [ui, api]
+    capabilities: [chat]
+    dispatchTimeoutSeconds: 210
