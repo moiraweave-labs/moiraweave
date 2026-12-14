@@ -121,8 +121,30 @@ For authenticated catalogs, provide `MOIRA_OPENAI_API_KEY` to the gateway
 as well, or use manual entry to keep the key only on the worker.
 The first message tests the worker connection and model availability. The worker sends the instructions,
 up to 12 previous session messages and the current message to the selected
-provider. The gateway stores the agent in PostgreSQL. These chat agents
-do not execute tools. External runtimes remain available for tool use.
+provider. The gateway stores the agent in PostgreSQL.
+
+### Built-in MCP tools
+
+For a model that supports function calling, select **Use built-in MCP tools**
+during agent creation, or send `"mcp_enabled": true` to `POST /v1/model-agents`.
+This setting defaults to off. Try asking “Use calculate to multiply 1387 by 642.”
+Open **Run details** to verify the call and its status.
+
+The worker starts a private MCP server over standard input and output for
+each enabled turn. It offers three read-only tools.
+
+| Tool | Purpose |
+| --- | --- |
+| `calculate` | Add, subtract, multiply or divide two numbers |
+| `days_between` | Count days between two ISO dates, including leap years |
+| `utc_now` | Return the current date and time in UTC |
+
+The worker accepts up to four calls per turn and allows ten seconds per
+tool. The model receives the results. Tool events record names and success
+flags without arguments or results. Chat messages can still contain those
+values. For a trusted external server, follow the [inventory walkthrough](examples/mcp/README.md).
+Operators configure server addresses and permitted tools. Administrators select
+a subset for each agent. The browser only receives server aliases and tool names.
 
 ## Local development
 

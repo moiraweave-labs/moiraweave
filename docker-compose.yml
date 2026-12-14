@@ -22,6 +22,7 @@ services:
     ports:
       - "${API_GATEWAY_PORT:-8000}:8000"
     environment:
+      MOIRA_MCP_SERVERS: "${MOIRA_MCP_SERVERS:-}"
       MOIRA_OLLAMA_URL: "${MOIRA_OLLAMA_URL:-}"
       MOIRA_OPENAI_URL: "${MOIRA_OPENAI_URL:-}"
       # Secrets — set JWT_SECRET_KEY in your .env (never commit it)
@@ -68,6 +69,7 @@ services:
       context: .
       dockerfile: services/worker/Dockerfile
     environment:
+      MOIRA_MCP_SERVERS: "${MOIRA_MCP_SERVERS:-}"
       MOIRA_OLLAMA_URL: "${MOIRA_OLLAMA_URL:-}"
       MOIRA_OPENAI_URL: "${MOIRA_OPENAI_URL:-}"
       MOIRA_OPENAI_API_KEY: "${MOIRA_OPENAI_API_KEY:-}"
