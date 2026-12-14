@@ -88,6 +88,37 @@ requests may also include `team_id`, but it must be visible to the caller.
 Deployment views are environment-scoped, and `/v1/environments` summarizes the
 environments visible to the current user.
 
+## Create a model agent
+
+Use a gateway, worker and UI with model agent support. Configure one or
+both server addresses in the workspace `.env` and restart the gateway
+and worker. The two services must see the same URL for each provider.
+
+```dotenv
+MOIRA_OLLAMA_URL=http://ollama:11434
+# MOIRA_OPENAI_URL=https://api.openai.com/v1
+```
+
+The example assumes an existing Ollama server named `ollama` on the worker
+network. Use an address the worker can reach. Inside a container, localhost
+points to that container. Keep unauthenticated servers on a private network.
+For a compatible Chat Completions server, include the API prefix such as
+`/v1` and supply `MOIRA_OPENAI_API_KEY` to the worker if required.
+Use a secret store for deployments. Local CLI workspaces share their
+`.env` across services and include it in offline backups.
+
+1. Sign in as an administrator and open **Agents → New agent**.
+2. Choose a provider and enter a model ID already available on that server.
+   Add a name and optional system instructions. Never include credentials.
+3. Choose **Create agent**, then **Start session**. Send a question and a
+   follow-up. **Inspect** shows the run behind each answer.
+
+The provider list shows configured addresses. The first message tests
+connectivity and model availability. The worker sends the instructions,
+up to 12 previous session messages and the current message to the selected
+provider. The gateway stores the agent in PostgreSQL. These chat agents
+do not execute tools. External runtimes remain available for tool use.
+
 ## Local development
 
 ```bash

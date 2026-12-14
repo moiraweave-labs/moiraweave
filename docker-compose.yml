@@ -22,6 +22,8 @@ services:
     ports:
       - "${API_GATEWAY_PORT:-8000}:8000"
     environment:
+      MOIRA_OLLAMA_URL: "${MOIRA_OLLAMA_URL:-}"
+      MOIRA_OPENAI_URL: "${MOIRA_OPENAI_URL:-}"
       # Secrets — set JWT_SECRET_KEY in your .env (never commit it)
       JWT_SECRET_KEY: "${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env}"
       JWT_ALGORITHM: "HS256"
@@ -66,6 +68,9 @@ services:
       context: .
       dockerfile: services/worker/Dockerfile
     environment:
+      MOIRA_OLLAMA_URL: "${MOIRA_OLLAMA_URL:-}"
+      MOIRA_OPENAI_URL: "${MOIRA_OPENAI_URL:-}"
+      MOIRA_OPENAI_API_KEY: "${MOIRA_OPENAI_API_KEY:-}"
       REDIS_URL: "redis://redis:6379/0"
       POSTGRES_DSN: "postgresql://${POSTGRES_USER:-moiraweave}:${POSTGRES_PASSWORD:-moiraweave-dev}@postgres:5432/${POSTGRES_DB:-moiraweave}"
       LOG_LEVEL: "INFO"

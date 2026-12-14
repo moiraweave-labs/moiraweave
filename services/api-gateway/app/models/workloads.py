@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class WorkloadInfo(BaseModel):
@@ -361,3 +361,12 @@ class ChannelMessageRequest(BaseModel):
         if not value:
             raise ValueError("must not be empty")
         return value
+
+
+class ModelAgentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,62}$")
+    provider: Literal["ollama", "openai"]
+    model: str = Field(min_length=1, max_length=200)
+    instructions: str = Field(default="", max_length=8000)

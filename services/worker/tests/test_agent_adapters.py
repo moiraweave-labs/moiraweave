@@ -698,3 +698,56 @@ def test_extract_assistant_message_common_shapes() -> None:
     assert extract_assistant_message({"response": "done"}) == "done"
     assert extract_assistant_message({"assistant": {"content": "nested"}}) == "nested"
     assert extract_assistant_message({"accepted": True}) is None
+
+
+@pytest.mark.parametrize("provider", ["ollama", "openai"])
+async def test_native_model_chat(
+    provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    base = "https://example.test/v1"
+    monkeypatch.setenv(f"MOIRA_{provider.upper()}_URL", base)
+    monkeypatch.setenv("MOIRA_OPENAI_API_KEY", "server-only")
+    workload = _agent_workload(
+        endpoint=base,
+        agent={"adapter": provider, "model": "test", "instructions": "Brief"},
+    )
+
+    async def post(self: Any, url: str, **kwargs: Any) -> httpx.Response:
+        assert kwargs["json"] == {
+            "model": "test",
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": "Brief"},
+                {"role": "assistant", "content": "hello"},
+                {"role": "user", "content": "question"},
+            ],
+        }
+        reply = {"message": {"content": "answer"}}
+        if provider == "openai":
+            assert url == base + "/chat/completions"
+            assert kwargs["headers"] == {"Authorization": "Bearer server-only"}
+            data = {"choices": [reply]}
+        else:
+            assert url == base + "/api/chat"
+            assert not kwargs["headers"]
+            data = reply
+        return httpx.Response(200, json=data, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    adapter = build_agent_adapter(workload, timeout_seconds=1)
+    result = await adapter.send_message(
+        {
+            "message": "question",
+            "history": [
+                {"role": "system", "content": "ignore"},
+                {"role": "assistant", "content": "hello"},
+            ],
+        }
+    )
+    assert result["message"] == "answer"
+    assert "server-only" not in str(result)
+    workload.spec.endpoint = "https://other.example"
+    with pytest.raises(ValueError, match="address changed"):
+        await adapter.send_message({"message": "test"})
