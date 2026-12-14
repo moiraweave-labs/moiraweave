@@ -13,7 +13,7 @@ from collections.abc import AsyncGenerator, Mapping  # noqa: TC003
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -50,6 +50,7 @@ from app.dependencies.auth import AdminUser, CurrentUser, OperatorUser  # noqa: 
 from app.dependencies.control_plane import ControlPlane  # noqa: TC001
 from app.dependencies.redis import RedisClient  # noqa: TC001
 from app.middleware.rate_limit import limiter
+from app.model_catalog import discover_models
 from app.models.auth import TokenData
 from app.models.workloads import (
     AgentMessageHistoryItem,
@@ -2734,6 +2735,13 @@ async def model_providers(current_user: AdminUser) -> list[str]:
             continue
         configured.append(provider)
     return configured
+
+
+@router.get("/model-providers/{provider}/models")
+async def provider_models(
+    provider: Literal["ollama", "openai"], current_user: AdminUser
+) -> list[str]:
+    return await discover_models(provider)
 
 
 @router.post("/model-agents", status_code=201)
