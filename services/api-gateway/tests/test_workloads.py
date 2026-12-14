@@ -2684,3 +2684,42 @@ async def test_agent_session_health_reports_latest_run(
     assert health.status_code == 200
     assert health.json()["status"] == "degraded"
     assert health.json()["latest_run_status"] == "lost"
+
+
+async def test_native_model_agent_session(
+    auth_client: AsyncClient, monkeypatch: pytest.MonkeyPatch, fake_redis: FakeRedis
+) -> None:
+    monkeypatch.setenv("MOIRA_OLLAMA_URL", "http://ollama:11434/")
+    monkeypatch.delenv("MOIRA_OPENAI_URL", raising=False)
+    monkeypatch.setenv("MOIRA_OPENAI_API_KEY", "never-export")
+    body = {
+        "name": "analyst",
+        "provider": "ollama",
+        "model": "gemma4:12b",
+        "instructions": "Be concise",
+    }
+    assert (await auth_client.get("/v1/model-providers")).json() == ["ollama"]
+    for invalid in (
+        {"provider": "openai"},
+        {"model": " "},
+        {"endpoint": "http://other"},
+        {"name": "bad name"},
+    ):
+        assert (
+            await auth_client.post("/v1/model-agents", json={**body, **invalid})
+        ).status_code == 422
+    response = await auth_client.post("/v1/model-agents", json=body)
+    assert response.status_code == 201, response.text
+    assert "never-export" not in response.text
+    spec = response.json()["manifest"]["spec"]
+    assert spec["endpoint"] == "http://ollama:11434"
+    assert spec["agent"]["model"] == "gemma4:12b"
+    assert (await auth_client.post("/v1/model-agents", json=body)).status_code == 409
+    session = await auth_client.post("/v1/agents/analyst/sessions", json={})
+    path = f"/v1/agents/analyst/sessions/{session.json()['session_id']}/messages"
+    for text in ("first", "second"):
+        assert (await auth_client.post(path, json={"message": text})).status_code == 202
+    entries = await fake_redis.xrange(RUN_STREAM)
+    assert json.loads(entries[-1][1]["payload"])["history"] == [
+        {"role": "user", "content": "first"}
+    ]

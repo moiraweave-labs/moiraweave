@@ -28,6 +28,7 @@ from moiraweave_shared.control_plane import (
     StoredWorkload,
     utc_now_iso,
 )
+from moiraweave_shared.providers import PROVIDERS, provider_url
 from moiraweave_shared.schemas import RunMessage
 from moiraweave_shared.streams import CONSUMER_GROUP, DEAD_LETTER_STREAM, RUN_STREAM
 from moiraweave_shared.workloads import (
@@ -73,6 +74,7 @@ from app.models.workloads import (
     DeploymentRequest,
     DeploymentResponse,
     EnvironmentInfo,
+    ModelAgentRequest,
     OperationsAlert,
     PreflightAction,
     PreflightCheck,
@@ -2722,6 +2724,50 @@ async def create_workload_from_template(
     )
 
 
+@router.get("/model-providers")
+async def model_providers(current_user: AdminUser) -> list[str]:
+    configured = []
+    for provider in PROVIDERS:
+        try:
+            provider_url(provider)
+        except ValueError:
+            continue
+        configured.append(provider)
+    return configured
+
+
+@router.post("/model-agents", status_code=201)
+async def create_model_agent(
+    body: ModelAgentRequest, control_plane: ControlPlane, current_user: AdminUser
+) -> WorkloadInfo:
+    try:
+        endpoint = provider_url(body.provider)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if body.name in await _all_workload_records(control_plane, get_settings()):
+        raise HTTPException(
+            status_code=409, detail="A workload already uses this name."
+        )
+    workload = WorkloadDefinition.model_validate(
+        {
+            "metadata": {"name": body.name},
+            "spec": {
+                "type": "agent-service",
+                "deployment": {"mode": "external"},
+                "execution": {"mode": "session", "timeoutSeconds": 300},
+                "endpoint": endpoint,
+                "agent": {
+                    "adapter": body.provider,
+                    "model": body.model,
+                    "instructions": body.instructions,
+                    "dispatchTimeoutSeconds": 180,
+                },
+            },
+        }
+    )
+    return await register_workload(workload, control_plane, current_user)
+
+
 @router.post(
     "/workloads",
     response_model=WorkloadInfo,
@@ -4357,15 +4403,23 @@ async def post_agent_message(
         )
     await _authorize_agent_session(name, session_id, control_plane, current_user)
 
+    payload: dict[str, Any] = {
+        "session_id": session_id,
+        "message": body.message,
+        "context": body.context,
+    }
+    if workload.spec.agent.adapter in PROVIDERS:
+        history = await control_plane.list_agent_messages(session_id, limit=12)
+        payload["history"] = [
+            {"role": item.role, "content": item.message}
+            for item in history
+            if item.role in {"user", "assistant"}
+        ]
     run = await _create_run(
         redis,
         control_plane,
         workload,
-        {
-            "session_id": session_id,
-            "message": body.message,
-            "context": body.context,
-        },
+        payload,
         current_user.subject,
         session_id=session_id,
     )

@@ -19,6 +19,7 @@ from urllib.parse import urlparse, urlunparse
 
 import httpx
 import websockets
+from moiraweave_shared.providers import PROVIDERS, provider_url
 
 if TYPE_CHECKING:
     from moiraweave_shared.workloads import WorkloadDefinition
@@ -156,6 +157,69 @@ class HttpAgentAdapter:
             "artifacts": "/artifacts",
         }
         return defaults[operation]
+
+
+class ModelAgentAdapter(HttpAgentAdapter):
+    """Single chat completion using the worker's configured provider."""
+
+    async def send_message(self, payload: dict[str, Any]) -> dict[str, Any]:
+        agent = self.workload.spec.agent
+        base = provider_url(self.name)
+        if base != _base_endpoint(self.workload):
+            raise ValueError(
+                "Model provider address changed. Review the agent configuration."
+            )
+        if not agent.model or not agent.model.strip():
+            raise ValueError("A model name is required.")
+        messages = []
+        if agent.instructions:
+            messages.append({"role": "system", "content": agent.instructions})
+        history = payload.get("history")
+        if isinstance(history, list):
+            for entry in history[-12:]:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("role") in ("user", "assistant")
+                    and isinstance(entry.get("content"), str)
+                ):
+                    messages.append(
+                        {"role": entry["role"], "content": entry["content"]}
+                    )
+        messages.append({"role": "user", "content": _message_text(payload)})
+        body = {"model": agent.model, "messages": messages, "stream": False}
+        headers = {}
+        path = "/api/chat"
+        if self.name == "openai":
+            path = "/chat/completions"
+            if key := os.getenv("MOIRA_OPENAI_API_KEY"):
+                headers["Authorization"] = f"Bearer {key}"
+        async with httpx.AsyncClient(
+            timeout=self.timeout_seconds, follow_redirects=False
+        ) as client:
+            response = await client.post(base + path, json=body, headers=headers)
+            response.raise_for_status()
+        try:
+            data = response.json()
+            message = (
+                data["message"]
+                if self.name == "ollama"
+                else data["choices"][0]["message"]
+            )
+            text = message["content"]
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise ValueError("Invalid chat response from model server.") from exc
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("The model returned no assistant text.")
+        return {
+            "adapter": self.name,
+            "model": agent.model,
+            "message": text,
+            "status": "completed",
+            "accepted": True,
+        }
+
+    async def cancel(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return {"accepted": False, "reason": "Synchronous completion already finished"}
 
 
 class HermesAgentAdapter(HttpAgentAdapter):
@@ -515,6 +579,8 @@ def build_agent_adapter(
     """Build the adapter declared by a workload manifest."""
 
     name = _adapter_name(workload)
+    if name in PROVIDERS:
+        return ModelAgentAdapter(workload, timeout_seconds=timeout_seconds)
     if name == "hermes":
         return HermesAgentAdapter(workload, timeout_seconds=timeout_seconds)
     if name == "openclaw":

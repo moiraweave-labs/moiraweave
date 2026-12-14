@@ -308,7 +308,9 @@ class WorkloadAgentSpec(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    adapter: Literal["generic-http", "generic", "hermes", "openclaw"] = "generic-http"
+    adapter: Literal[
+        "generic-http", "generic", "hermes", "openclaw", "ollama", "openai"
+    ] = "generic-http"
     toolOwnership: ToolOwnership = "runtime"
     runtimeRequirements: AgentRuntimeRequirements = Field(
         default_factory=AgentRuntimeRequirements
