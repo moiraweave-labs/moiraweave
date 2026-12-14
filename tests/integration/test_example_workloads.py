@@ -24,13 +24,20 @@ def test_agent_examples_are_valid_workload_manifests() -> None:
         "external-hermes",
         "hermes",
         "openclaw",
+        "local-assistant",
     }
     for workload in workloads:
         assert workload.apiVersion == "moiraweave.io/v1alpha1"
         assert workload.kind == "Workload"
         assert workload.spec.type == "agent-service"
         assert workload.spec.agent.toolOwnership == "runtime"
-        assert "long-running" in workload.spec.agent.capabilities
+        if workload.metadata.name == "local-assistant":
+            assert workload.spec.deployment.mode == "external"
+            assert workload.spec.agent.adapter == "generic-http"
+            assert workload.spec.agent.messagePath == "/message"
+            assert workload.spec.agent.capabilities == ["chat"]
+        else:
+            assert "long-running" in workload.spec.agent.capabilities
 
 
 def test_managed_agent_examples_have_unique_local_services_and_ports() -> None:
@@ -75,7 +82,10 @@ def test_managed_agent_examples_declare_runtime_health_and_workspace() -> None:
 
 
 def test_agent_example_secret_boundaries_match_adapter_contracts() -> None:
-    examples = {workload.metadata.name: workload.to_manifest() for workload in _example_workloads()}
+    examples = {
+        workload.metadata.name: workload.to_manifest()
+        for workload in _example_workloads()
+    }
 
     hermes = examples["hermes"]["spec"]
     assert hermes["secrets"] == ["OPENAI_API_KEY"]
