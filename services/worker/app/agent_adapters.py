@@ -214,7 +214,9 @@ class ModelAgentAdapter(HttpAgentAdapter):
         ):
             session = None
             if agent.runtimeRequirements.mcp.enabled:
-                session, body["tools"] = await model_tools.connect(stack)
+                session, body["tools"] = await model_tools.connect(
+                    stack, agent.mcpServer, agent.mcpTools
+                )
                 remaining = model_tools.MAX_CALLS
             while True:
                 response = await client.post(base + path, json=body, headers=headers)
@@ -251,7 +253,15 @@ class ModelAgentAdapter(HttpAgentAdapter):
                     }
                 )
                 results = await model_tools.run_calls(
-                    session, calls, self.name, emit, canceled
+                    session,
+                    calls,
+                    self.name,
+                    emit,
+                    canceled,
+                    allowed=frozenset(agent.mcpTools)
+                    if agent.mcpServer
+                    else model_tools.ALLOWED,
+                    server=agent.mcpServer,
                 )
                 if len(results) != len(calls) or (canceled and await canceled()):
                     return {"status": "canceled"}

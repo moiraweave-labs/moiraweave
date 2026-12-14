@@ -311,6 +311,8 @@ class WorkloadAgentSpec(BaseModel):
     adapter: Literal[
         "generic-http", "generic", "hermes", "openclaw", "ollama", "openai"
     ] = "generic-http"
+    mcpServer: str | None = None
+    mcpTools: list[str] = Field(default_factory=list, max_length=32)
     toolOwnership: ToolOwnership = "runtime"
     runtimeRequirements: AgentRuntimeRequirements = Field(
         default_factory=AgentRuntimeRequirements

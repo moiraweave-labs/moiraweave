@@ -19,6 +19,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Query, Request, status
+from moiraweave_shared import mcp_config
 from moiraweave_shared.control_plane import (
     ControlPlaneRepository,
     StoredArtifact,
@@ -2744,12 +2745,26 @@ async def provider_models(
     return await discover_models(provider)
 
 
+@router.get("/mcp-servers")
+async def mcp_servers(current_user: AdminUser) -> dict[str, list[str]]:
+    try:
+        return {
+            name: sorted(set(cfg.tools)) for name, cfg in mcp_config.servers().items()
+        }
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @router.post("/model-agents", status_code=201)
 async def create_model_agent(
     body: ModelAgentRequest, control_plane: ControlPlane, current_user: AdminUser
 ) -> WorkloadInfo:
     try:
         endpoint = provider_url(body.provider)
+        if body.mcp_server is not None or body.mcp_tools:
+            if body.mcp_enabled:
+                raise ValueError("Select built-in or external tools, not both.")
+            mcp_config.resolve(body.mcp_server or "", body.mcp_tools)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if body.name in await _all_workload_records(control_plane, get_settings()):
@@ -2768,7 +2783,11 @@ async def create_model_agent(
                     "adapter": body.provider,
                     "model": body.model,
                     "instructions": body.instructions,
-                    "runtimeRequirements": {"mcp": {"enabled": body.mcp_enabled}},
+                    "mcpServer": body.mcp_server,
+                    "mcpTools": body.mcp_tools,
+                    "runtimeRequirements": {
+                        "mcp": {"enabled": body.mcp_enabled or bool(body.mcp_server)}
+                    },
                     "dispatchTimeoutSeconds": 180,
                 },
             },

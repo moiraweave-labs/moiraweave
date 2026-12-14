@@ -371,3 +371,5 @@ class ModelAgentRequest(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     instructions: str = Field(default="", max_length=8000)
     mcp_enabled: bool = False
+    mcp_server: str | None = None
+    mcp_tools: list[str] = Field(default_factory=list, max_length=32)

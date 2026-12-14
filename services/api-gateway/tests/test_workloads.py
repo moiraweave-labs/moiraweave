@@ -2725,3 +2725,50 @@ async def test_native_model_agent_session(
     assert json.loads(entries[-1][1]["payload"])["history"] == [
         {"role": "user", "content": "first"}
     ]
+
+
+async def test_external_mcp_permissions(
+    auth_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MOIRA_OLLAMA_URL", "http://ollama:11434")
+    monkeypatch.setenv(
+        "MOIRA_MCP_SERVERS",
+        json.dumps(
+            {
+                "inventory": {
+                    "url": "https://internal.example/mcp",
+                    "tools": ["stock_count", "list_products"],
+                }
+            }
+        ),
+    )
+    catalog = await auth_client.get("/v1/mcp-servers")
+    assert catalog.json() == {"inventory": ["list_products", "stock_count"]}
+    body = {
+        "name": "stock",
+        "provider": "ollama",
+        "model": "test",
+        "mcp_server": "inventory",
+        "mcp_tools": ["stock_count"],
+    }
+    for invalid in (
+        {"mcp_tools": []},
+        {"mcp_tools": ["write"]},
+        {"mcp_server": "unlisted"},
+        {"mcp_enabled": True},
+    ):
+        assert (
+            await auth_client.post("/v1/model-agents", json={**body, **invalid})
+        ).status_code == 422
+    response = await auth_client.post("/v1/model-agents", json=body)
+    assert response.status_code == 201
+    assert "internal.example" not in response.text
+    agent = response.json()["manifest"]["spec"]["agent"]
+    assert agent["mcpTools"] == ["stock_count"]
+    assert agent["runtimeRequirements"]["mcp"]["enabled"]
+    monkeypatch.setenv(
+        "MOIRA_MCP_SERVERS",
+        '{"inventory":{"url":"http://user:secret@example.test","tools":["stock_count"]}}',
+    )
+    malformed = await auth_client.get("/v1/mcp-servers")
+    assert malformed.status_code == 503 and "secret" not in malformed.text

@@ -142,7 +142,9 @@ each enabled turn. It offers three read-only tools.
 The worker accepts up to four calls per turn and allows ten seconds per
 tool. The model receives the results. Tool events record names and success
 flags without arguments or results. Chat messages can still contain those
-values. Arbitrary commands and custom MCP server URLs are unsupported.
+values. For a trusted external server, follow the [inventory walkthrough](examples/mcp/README.md).
+Operators configure server addresses and permitted tools. Administrators select
+a subset for each agent. The browser only receives server aliases and tool names.
 
 ## Local development
 
