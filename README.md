@@ -108,13 +108,18 @@ Use a secret store for deployments. Local CLI workspaces share their
 `.env` across services and include it in offline backups.
 
 1. Sign in as an administrator and open **Agents → New agent**.
-2. Choose a provider and enter a model ID already available on that server.
+2. Choose a provider and select a model. Refresh the list after installing a
+   model, or use **Enter ID** if the server does not publish a catalog.
    Add a name and optional system instructions. Never include credentials.
 3. Choose **Create agent**, then **Start session**. Send a question and a
    follow-up. **Inspect** shows the run behind each answer.
 
-The provider list shows configured addresses. The first message tests
-connectivity and model availability. The worker sends the instructions,
+The gateway reads Ollama's `/api/tags` or the compatible server's `/models`
+when an administrator opens the selector. This lists IDs without loading a
+model. Some servers also list non-chat models. Use a chat-capable model.
+For authenticated catalogs, provide `MOIRA_OPENAI_API_KEY` to the gateway
+as well, or use manual entry to keep the key only on the worker.
+The first message tests the worker connection and model availability. The worker sends the instructions,
 up to 12 previous session messages and the current message to the selected
 provider. The gateway stores the agent in PostgreSQL. These chat agents
 do not execute tools. External runtimes remain available for tool use.
