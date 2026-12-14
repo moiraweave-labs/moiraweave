@@ -370,3 +370,4 @@ class ModelAgentRequest(BaseModel):
     provider: Literal["ollama", "openai"]
     model: str = Field(min_length=1, max_length=200)
     instructions: str = Field(default="", max_length=8000)
+    mcp_enabled: bool = False

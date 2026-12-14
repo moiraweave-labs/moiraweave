@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from pydantic import BaseModel
 
-from app.agent_adapters import build_agent_adapter
+from app.agent_adapters import ModelAgentAdapter, build_agent_adapter
 from app.config import get_settings
 
 if TYPE_CHECKING:
@@ -149,7 +149,12 @@ class AgentExecutor:
                 "session_id": payload.get("session_id"),
             },
         )
-        accepted = await adapter.send_message(payload)
+        if isinstance(adapter, ModelAgentAdapter):
+            accepted = await adapter.send_message(
+                payload, emit=emit, canceled=is_cancel_requested
+            )
+        else:
+            accepted = await adapter.send_message(payload)
         data = await adapter.wait_for_completion(
             payload,
             accepted,

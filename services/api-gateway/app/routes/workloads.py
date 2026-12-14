@@ -2768,6 +2768,7 @@ async def create_model_agent(
                     "adapter": body.provider,
                     "model": body.model,
                     "instructions": body.instructions,
+                    "runtimeRequirements": {"mcp": {"enabled": body.mcp_enabled}},
                     "dispatchTimeoutSeconds": 180,
                 },
             },

@@ -2697,6 +2697,7 @@ async def test_native_model_agent_session(
         "provider": "ollama",
         "model": "gemma4:12b",
         "instructions": "Be concise",
+        "mcp_enabled": True,
     }
     assert (await auth_client.get("/v1/model-providers")).json() == ["ollama"]
     for invalid in (
@@ -2714,6 +2715,7 @@ async def test_native_model_agent_session(
     spec = response.json()["manifest"]["spec"]
     assert spec["endpoint"] == "http://ollama:11434"
     assert spec["agent"]["model"] == "gemma4:12b"
+    assert spec["agent"]["runtimeRequirements"]["mcp"]["enabled"] is True
     assert (await auth_client.post("/v1/model-agents", json=body)).status_code == 409
     session = await auth_client.post("/v1/agents/analyst/sessions", json={})
     path = f"/v1/agents/analyst/sessions/{session.json()['session_id']}/messages"

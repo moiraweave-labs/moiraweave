@@ -16,6 +16,7 @@ from app.agent_adapters import (
     build_agent_adapter,
     extract_assistant_message,
 )
+from app.model_tools import run_calls
 
 
 def _agent_workload(**spec_overrides: Any) -> WorkloadDefinition:
@@ -751,3 +752,149 @@ async def test_native_model_chat(
     workload.spec.endpoint = "https://other.example"
     with pytest.raises(ValueError, match="address changed"):
         await adapter.send_message({"message": "test"})
+
+
+@pytest.mark.parametrize("provider", ["ollama", "openai"])
+async def test_mcp_round_trip(provider: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    base = "https://models.test"
+    monkeypatch.setenv(f"MOIRA_{provider.upper()}_URL", base)
+    workload = _agent_workload(
+        endpoint=base,
+        agent={
+            "adapter": provider,
+            "model": "example",
+            "runtimeRequirements": {"mcp": {"enabled": True}},
+        },
+    )
+    events = []
+
+    async def record(kind: str, message: str, data: dict[str, Any] | None) -> None:
+        events.append((kind, data))
+
+    async def post(self: Any, url: str, **kwargs: Any) -> httpx.Response:
+        body = kwargs["json"]
+        assert {t["function"]["name"] for t in body["tools"]} == {
+            "calculate",
+            "days_between",
+            "utc_now",
+        }
+        last = body["messages"][-1]
+        answer: dict[str, Any]
+        if last["role"] == "user":
+            args = {"start": "2024-02-28", "end": "2024-03-01"}
+            answer = {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "days_between",
+                            "arguments": json.dumps(args)
+                            if provider == "openai"
+                            else args,
+                        },
+                    }
+                ],
+            }
+        else:
+            assert last["role"] == "tool" and last["content"] == "2"
+            if provider == "openai":
+                assert last["tool_call_id"] == "call-1"
+            else:
+                assert last["tool_name"] == "days_between"
+            answer = {"content": "Two days"}
+        response = {"message": answer}
+        return httpx.Response(
+            200,
+            json=response if provider == "ollama" else {"choices": [response]},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    adapter = build_agent_adapter(workload, timeout_seconds=30)
+    result = await adapter.send_message({"message": "How many days?"}, emit=record)
+    assert result["message"] == "Two days"
+    assert events == [
+        ("executor.agent.tool", {"tool": "days_between", "success": True})
+    ]
+
+
+async def test_disabled_agent_rejects_tool_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    base = "http://models.test"
+    monkeypatch.setenv("MOIRA_OLLAMA_URL", base)
+    workload = _agent_workload(
+        endpoint=base, agent={"adapter": "ollama", "model": "test"}
+    )
+
+    async def post(self: Any, url: str, **kwargs: Any) -> httpx.Response:
+        assert "tools" not in kwargs["json"]
+        return httpx.Response(
+            200,
+            json={"message": {"tool_calls": [{"function": {"name": "utc_now"}}]}},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with pytest.raises(ValueError, match="disabled"):
+        await build_agent_adapter(workload, timeout_seconds=5).send_message(
+            {"message": "time"}
+        )
+
+
+async def test_mcp_rejects_unlisted_tools_and_honors_cancel() -> None:
+    from unittest.mock import AsyncMock
+
+    session = AsyncMock()
+    with pytest.raises(ValueError, match="unsupported"):
+        await run_calls(
+            session, [{"function": {"name": "unlisted"}}], "ollama", None, None
+        )
+    canceled = AsyncMock(return_value=True)
+    assert (
+        await run_calls(
+            session, [{"function": {"name": "utc_now"}}], "ollama", None, canceled
+        )
+        == []
+    )
+    session.call_tool.assert_not_awaited()
+
+
+async def test_mcp_stops_after_four_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    base = "http://models.test"
+    monkeypatch.setenv("MOIRA_OLLAMA_URL", base)
+    workload = _agent_workload(
+        endpoint=base,
+        agent={
+            "adapter": "ollama",
+            "model": "test",
+            "runtimeRequirements": {"mcp": {"enabled": True}},
+        },
+    )
+    count = 0
+
+    async def post(self: Any, url: str, **kwargs: Any) -> httpx.Response:
+        nonlocal count
+        count += 1
+        assert ("tools" in kwargs["json"]) == (count == 1)
+        call = {"function": {"name": "utc_now", "arguments": {}}}
+        return httpx.Response(
+            200,
+            json={"message": {"tool_calls": [call] * 4}},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with pytest.raises(ValueError, match="limit exceeded"):
+        await build_agent_adapter(workload, timeout_seconds=30).send_message(
+            {"message": "time"}
+        )
+    assert count == 2

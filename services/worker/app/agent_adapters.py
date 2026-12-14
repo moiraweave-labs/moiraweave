@@ -21,6 +21,8 @@ import httpx
 import websockets
 from moiraweave_shared.providers import PROVIDERS, provider_url
 
+from app import model_tools
+
 if TYPE_CHECKING:
     from moiraweave_shared.workloads import WorkloadDefinition
 
@@ -160,9 +162,15 @@ class HttpAgentAdapter:
 
 
 class ModelAgentAdapter(HttpAgentAdapter):
-    """Single chat completion using the worker's configured provider."""
+    """Chat completion with optional read-only MCP tools."""
 
-    async def send_message(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def send_message(
+        self,
+        payload: dict[str, Any],
+        *,
+        emit: EventEmitter | None = None,
+        canceled: CancelChecker | None = None,
+    ) -> dict[str, Any]:
         agent = self.workload.spec.agent
         base = provider_url(self.name)
         if base != _base_endpoint(self.workload):
@@ -171,7 +179,7 @@ class ModelAgentAdapter(HttpAgentAdapter):
             )
         if not agent.model or not agent.model.strip():
             raise ValueError("A model name is required.")
-        messages = []
+        messages: list[dict[str, Any]] = []
         if agent.instructions:
             messages.append({"role": "system", "content": agent.instructions})
         history = payload.get("history")
@@ -186,28 +194,70 @@ class ModelAgentAdapter(HttpAgentAdapter):
                         {"role": entry["role"], "content": entry["content"]}
                     )
         messages.append({"role": "user", "content": _message_text(payload)})
-        body = {"model": agent.model, "messages": messages, "stream": False}
+        body: dict[str, Any] = {
+            "model": agent.model,
+            "messages": messages,
+            "stream": False,
+        }
         headers = {}
         path = "/api/chat"
         if self.name == "openai":
             path = "/chat/completions"
             if key := os.getenv("MOIRA_OPENAI_API_KEY"):
                 headers["Authorization"] = f"Bearer {key}"
-        async with httpx.AsyncClient(
-            timeout=self.timeout_seconds, follow_redirects=False
-        ) as client:
-            response = await client.post(base + path, json=body, headers=headers)
-            response.raise_for_status()
-        try:
-            data = response.json()
-            message = (
-                data["message"]
-                if self.name == "ollama"
-                else data["choices"][0]["message"]
-            )
-            text = message["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            raise ValueError("Invalid chat response from model server.") from exc
+        async with (
+            asyncio.timeout(self.timeout_seconds),
+            contextlib.aclosing(contextlib.AsyncExitStack()) as stack,
+            httpx.AsyncClient(
+                timeout=self.timeout_seconds, follow_redirects=False
+            ) as client,
+        ):
+            session = None
+            if agent.runtimeRequirements.mcp.enabled:
+                session, body["tools"] = await model_tools.connect(stack)
+                remaining = model_tools.MAX_CALLS
+            while True:
+                response = await client.post(base + path, json=body, headers=headers)
+                response.raise_for_status()
+                try:
+                    data = response.json()
+                    message = (
+                        data["message"]
+                        if self.name == "ollama"
+                        else data["choices"][0]["message"]
+                    )
+                    if not isinstance(message, dict):
+                        raise TypeError
+                except (ValueError, KeyError, IndexError, TypeError) as exc:
+                    raise ValueError(
+                        "Invalid chat response from model server."
+                    ) from exc
+                calls = message.get("tool_calls")
+                if not calls:
+                    text = message.get("content")
+                    break
+                if (
+                    session is None
+                    or not isinstance(calls, list)
+                    or len(calls) > remaining
+                ):
+                    raise ValueError("Tool calls disabled or tool limit exceeded.")
+                remaining -= len(calls)
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": message.get("content") or "",
+                        "tool_calls": calls,
+                    }
+                )
+                results = await model_tools.run_calls(
+                    session, calls, self.name, emit, canceled
+                )
+                if len(results) != len(calls) or (canceled and await canceled()):
+                    return {"status": "canceled"}
+                messages.extend(results)
+                if not remaining:
+                    body.pop("tools", None)
         if not isinstance(text, str) or not text.strip():
             raise ValueError("The model returned no assistant text.")
         return {
