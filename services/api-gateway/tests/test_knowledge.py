@@ -20,7 +20,8 @@ async def test_semantic_ranking(monkeypatch: pytest.MonkeyPatch) -> None:
         if query:
             return [[0.0, 1.0]]
         assert len(texts) == 4
-        return [[1.0, 0.0], [0.8, 0.6], [0.0, 1.0], [0.6, 0.8]]
+        assert all(text.startswith("manual\n") for text in texts)
+        return [[0.0, 0.0], [8.0, 6.0], [0.0, 1.0], [0.6, 0.8]]
 
     monkeypatch.setattr(knowledge, "embed", vectors)
     doc = await knowledge.index_document(
@@ -31,6 +32,7 @@ async def test_semantic_ranking(monkeypatch: pytest.MonkeyPatch) -> None:
         "name": "manual.txt",
         "sections": 4,
     }
+    assert doc["chunks"][0] == "x" * 900
     results = await knowledge.retrieve(doc, "question")
     assert [r["section"] for r in results] == [3, 4, 2]
 

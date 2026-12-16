@@ -170,7 +170,9 @@ to ask questions without that history.
 
 The gateway splits text into 900-character sections with 100 characters of
 overlap. With `EMBEDDING_MODEL` configured, FastEmbed embeds sections locally
-on upload and ranks them against the question by vector similarity. Choose a
+on upload and ranks them against the question by cosine similarity. The
+encoder uses the file name without its extension as a title for each section.
+Use descriptive names. Reattach older files to include their titles. Choose a
 model suited to the language of the documents. Leave the setting empty for
 case-insensitive keyword overlap. Replace the file to change retrieval mode.
 
