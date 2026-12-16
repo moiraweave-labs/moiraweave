@@ -321,6 +321,12 @@ class ControlPlaneRepository(Protocol):
 
     async def list_artifacts(self, run_id: str) -> list[StoredArtifact]: ...
 
+    async def session_document(self, session_id: str) -> dict[str, Any] | None: ...
+
+    async def set_session_document(
+        self, session_id: str, document: dict[str, Any] | None
+    ) -> None: ...
+
     async def create_agent_session(
         self,
         session_id: str,
@@ -604,6 +610,7 @@ class InMemoryControlPlaneRepository:
         self.runs: dict[str, StoredRun] = {}
         self.events: dict[str, list[StoredRunEvent]] = {}
         self.artifacts: dict[str, list[StoredArtifact]] = {}
+        self.documents: dict[str, dict[str, Any]] = {}
         self.sessions: dict[str, StoredAgentSession] = {}
         self.messages: dict[str, list[StoredAgentMessage]] = {}
         self.deployments: dict[str, StoredDeployment] = {}
@@ -782,6 +789,17 @@ class InMemoryControlPlaneRepository:
 
     async def list_artifacts(self, run_id: str) -> list[StoredArtifact]:
         return list(self.artifacts.get(run_id, []))
+
+    async def session_document(self, session_id: str) -> dict[str, Any] | None:
+        return self.documents.get(session_id)
+
+    async def set_session_document(
+        self, session_id: str, document: dict[str, Any] | None
+    ) -> None:
+        if document is None:
+            self.documents.pop(session_id, None)
+        else:
+            self.documents[session_id] = document
 
     async def create_agent_session(
         self,
@@ -1714,6 +1732,27 @@ class PostgresControlPlaneRepository:
             run_id,
         )
         return [_artifact_from_row(row) for row in rows]
+
+    async def session_document(self, session_id: str) -> dict[str, Any] | None:
+        raw = await self.pool.fetchval(
+            "SELECT document FROM session_documents WHERE session_id=$1", session_id
+        )
+        return json.loads(raw) if raw else None
+
+    async def set_session_document(
+        self, session_id: str, document: dict[str, Any] | None
+    ) -> None:
+        if document is None:
+            await self.pool.execute(
+                "DELETE FROM session_documents WHERE session_id=$1", session_id
+            )
+        else:
+            await self.pool.execute(
+                """INSERT INTO session_documents VALUES ($1,$2)
+                ON CONFLICT (session_id) DO UPDATE SET document=EXCLUDED.document""",
+                session_id,
+                json.dumps(document),
+            )
 
     async def create_agent_session(
         self,

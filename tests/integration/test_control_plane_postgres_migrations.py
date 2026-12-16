@@ -140,6 +140,7 @@ async def test_postgres_upgrade_from_empty_database_creates_expected_schema() ->
         "artifacts",
         "agent_sessions",
         "session_schedules",
+        "session_documents",
         "agent_messages",
         "deployments",
         "deployment_operations",

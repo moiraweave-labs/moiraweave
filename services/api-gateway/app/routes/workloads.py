@@ -46,6 +46,7 @@ from starlette.responses import FileResponse, StreamingResponse
 if TYPE_CHECKING:
     from redis.typing import EncodableT
 
+from app import knowledge
 from app.config import Settings, get_settings
 from app.dependencies.auth import AdminUser, CurrentUser, OperatorUser  # noqa: TC001
 from app.dependencies.control_plane import ControlPlane  # noqa: TC001
@@ -4409,6 +4410,54 @@ async def create_agent_session(
     )
 
 
+_DOCUMENT = "/agents/{name}/sessions/{session_id}/document"
+
+
+async def _document_owner(
+    name: str, session_id: str, plane: ControlPlaneRepository, user: TokenData
+) -> None:
+    session = await _authorize_agent_session(name, session_id, plane, user)
+    if user.api_key_id or session.user != user.subject:
+        raise HTTPException(403, "Use an administrator login and your own session.")
+
+
+@router.get(_DOCUMENT)
+async def get_document(
+    name: str, session_id: str, plane: ControlPlane, user: AdminUser
+) -> dict[str, Any] | None:
+    await _document_owner(name, session_id, plane, user)
+    return knowledge.summary(await plane.session_document(session_id))
+
+
+@router.put(_DOCUMENT)
+async def put_document(
+    name: str,
+    session_id: str,
+    body: knowledge.Document,
+    plane: ControlPlane,
+    user: AdminUser,
+) -> dict[str, Any] | None:
+    await _document_owner(name, session_id, plane, user)
+    workload = await _get_visible_workload(name, plane, get_settings(), user)
+    agent = workload.spec.agent
+    if agent.adapter not in PROVIDERS or agent.runtimeRequirements.mcp.enabled:
+        raise HTTPException(422, "Choose a model agent without MCP tools.")
+    doc = await knowledge.index_document(body)
+    doc["provider"] = [agent.adapter, workload.spec.endpoint, agent.model]
+    await plane.set_session_document(session_id, doc)
+    await _audit(plane, user, "document.saved", "agent_session", session_id)
+    return knowledge.summary(doc)
+
+
+@router.delete(_DOCUMENT)
+async def delete_document(
+    name: str, session_id: str, plane: ControlPlane, user: AdminUser
+) -> None:
+    await _document_owner(name, session_id, plane, user)
+    await plane.set_session_document(session_id, None)
+    await _audit(plane, user, "document.removed", "agent_session", session_id)
+
+
 @router.post(
     "/agents/{name}/sessions/{session_id}/messages",
     response_model=AgentMessageResponse,
@@ -4429,14 +4478,36 @@ async def post_agent_message(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Workload {name!r} is not an agent-service",
         )
-    await _authorize_agent_session(name, session_id, control_plane, current_user)
+    session = await _authorize_agent_session(
+        name, session_id, control_plane, current_user
+    )
+    context = dict(body.context)
+    context.pop("document_source", None)
 
     payload: dict[str, Any] = {
         "session_id": session_id,
         "message": body.message,
-        "context": body.context,
+        "context": context,
     }
     if workload.spec.agent.adapter in PROVIDERS:
+        agent = workload.spec.agent
+        if session.user == current_user.subject and (
+            doc := await control_plane.session_document(session_id)
+        ):
+            if agent.runtimeRequirements.mcp.enabled or doc["provider"] != [
+                agent.adapter,
+                workload.spec.endpoint,
+                agent.model,
+            ]:
+                raise HTTPException(
+                    409, "Agent configuration changed. Remove or replace the document."
+                )
+            excerpts = await knowledge.retrieve(doc, body.message)
+            payload["reference_sections"] = excerpts
+            context["document_source"] = {
+                "name": doc["name"],
+                "sections": [e["section"] for e in excerpts],
+            }
         history = await control_plane.list_agent_messages(session_id, limit=12)
         payload["history"] = [
             {"role": item.role, "content": item.message}
@@ -4456,7 +4527,7 @@ async def post_agent_message(
         session_id,
         "user",
         body.message,
-        context={**body.context, "run_id": run.run_id},
+        context={**context, "run_id": run.run_id},
         created_at=created_at,
     )
     await _audit(

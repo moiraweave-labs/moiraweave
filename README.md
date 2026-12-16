@@ -146,6 +146,37 @@ values. For a trusted external server, follow the [inventory walkthrough](exampl
 Operators configure server addresses and permitted tools. Administrators select
 a subset for each agent. The browser only receives server aliases and tool names.
 
+## Ask questions about a document
+
+Sign in as an administrator and open your own Ollama or OpenAI-compatible
+agent session with MCP tools disabled. Select **Document** and attach one
+UTF-8 `.txt` or `.md` file of up to 32,000 characters. Ask a specific
+question about the file. Expand the filename under your question to compare
+the numbered excerpts with the model's answer. Models can cite incorrectly.
+
+Each direct or scheduled question sends up to three matching excerpts to
+the configured model provider. Use only material you can share with that
+provider and anyone who can inspect the run. Removing or replacing a file
+preserves prior run inputs, replies and chat history. Start a new session
+to ask questions without that history.
+
+The gateway splits text into 900-character sections with 100 characters of
+overlap. With `EMBEDDING_MODEL` configured, FastEmbed embeds sections locally
+on upload and ranks them against the question by vector similarity. Choose a
+model suited to the language of the documents. Leave the setting empty for
+case-insensitive keyword overlap. Replace the file to change retrieval mode.
+
+Use an administrator login token with
+`/v1/agents/{name}/sessions/{session_id}/document`. PUT accepts
+`{"name":"guide.md","text":"The review window is 14 days."}`.
+GET returns the file name, section count and search mode, or null.
+DELETE removes the active document. The API stores text and vectors in
+PostgreSQL and ranks only the session's sections, independently of the
+Qdrant search endpoint.
+
+Back up the database and upgrade gateway and worker together. The gateway
+or worker applies migration `20261216_0003` on startup.
+
 ## Schedule a message
 
 Sign in as an administrator, open your own agent session and select **Schedule**.
