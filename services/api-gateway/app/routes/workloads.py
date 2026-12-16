@@ -4433,7 +4433,7 @@ async def get_document(
 async def put_document(
     name: str,
     session_id: str,
-    body: knowledge.Document,
+    body: knowledge.Document | knowledge.Library,
     plane: ControlPlane,
     user: AdminUser,
 ) -> dict[str, Any] | None:

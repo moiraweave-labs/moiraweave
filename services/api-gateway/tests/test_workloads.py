@@ -2791,7 +2791,7 @@ async def test_session_document_isolation(
     ]
     path = paths[0] + "/document"
     data = {"name": "guide.md", "text": "Mercurio tiene prioridad."}
-    for change in ({"name": "bad.pdf"}, {"text": " "}, {"text": "a" * 32001}):
+    for change in ({"name": "bad.exe"}, {"text": " "}, {"text": "a" * 32001}):
         assert (await auth_client.put(path, json={**data, **change})).status_code == 422
     result = await auth_client.put(path, json=data)
     assert result.json() == {"name": "guide.md", "sections": 1, "mode": "keyword"}
@@ -2806,6 +2806,24 @@ async def test_session_document_isolation(
         {"section": 1, "text": data["text"]}
     ]
     assert "reference_sections" not in json.loads(entries[-1][1]["payload"])
+    pdf = {"name": "normas.pdf", "text": "Page 1\nEl límite es de 14 días."}
+    for documents in (
+        [],
+        [data] * 9,
+        [data, {**data, "name": "GUIDE.md"}],
+        [data, {**pdf, "text": "x" * 32000}],
+    ):
+        assert (
+            await auth_client.put(path, json={"documents": documents})
+        ).status_code == 422
+    assert (await auth_client.get(path)).json()["name"] == "guide.md"
+    saved = await auth_client.put(path, json={"documents": [data, pdf]})
+    assert saved.json()["files"] == ["guide.md", "normas.pdf"]
+    await auth_client.post(paths[0] + "/messages", json={"message": "límite"})
+    entries = await fake_redis.xrange(RUN_STREAM)
+    assert json.loads(entries[-1][1]["payload"])["reference_sections"] == [
+        {"section": 2, "file": "normas.pdf", "text": pdf["text"]}
+    ]
     assert (await auth_client.delete(path)).status_code == 200
     assert (await auth_client.get(path)).json() is None
     sid = paths[1].split("/")[-1]
