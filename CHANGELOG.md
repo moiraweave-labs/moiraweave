@@ -7,6 +7,27 @@ The format is inspired by Keep a Changelog, and versions follow SemVer.
 > **Migration notice (2026-05-20)**: This project was previously named `inferflow` and before that `audiomind`.
 > All CLI commands are now under the `moira` entrypoint. No legacy aliases are maintained.
 
+## [0.2.3](https://github.com/moiraweave-labs/moiraweave/compare/v0.2.2...v0.2.3) (2026-12-16)
+
+
+### Features
+
+* connect a local Ollama assistant with bounded session memory ([#38](https://github.com/moiraweave-labs/moiraweave/issues/38)) ([6816782](https://github.com/moiraweave-labs/moiraweave/commit/6816782cd78a286b5e2847244959505df75200fa))
+* discover available model IDs from configured providers ([#40](https://github.com/moiraweave-labs/moiraweave/issues/40)) ([12552fe](https://github.com/moiraweave-labs/moiraweave/commit/12552fec6c74438a28e3d8ae326a81fd3d58c09b))
+* run session-aware Ollama and OpenAI-compatible chat agents ([#39](https://github.com/moiraweave-labs/moiraweave/issues/39)) ([4e89aff](https://github.com/moiraweave-labs/moiraweave/commit/4e89affa2f81e978c83157db6b179fd6a7a2e6b1))
+* scope built-in and external MCP tools to model agents ([#41](https://github.com/moiraweave-labs/moiraweave/issues/41)) ([8ff0bcc](https://github.com/moiraweave-labs/moiraweave/commit/8ff0bcc8473dd94245d9f536b65e37d2e2d67a68))
+
+
+### Bug Fixes
+
+* harden k8s secrets and auth state ([2b8ea75](https://github.com/moiraweave-labs/moiraweave/commit/2b8ea75a35d5d6f062c8bf35b327421aa46372bb))
+
+
+### Documentation
+
+* clarify PyPI runtime dependency ([49d6738](https://github.com/moiraweave-labs/moiraweave/commit/49d6738f163cc3fd12d3b369802e62385627c17e))
+* start the local demo with a verified CLI revision ([#37](https://github.com/moiraweave-labs/moiraweave/issues/37)) ([ca7ead4](https://github.com/moiraweave-labs/moiraweave/commit/ca7ead4f4ead75f687e66b65ba4795cf16cbdd1c))
+
 ## [0.2.2](https://github.com/moiraweave-labs/moiraweave/compare/v0.2.1...v0.2.2) (2026-06-30)
 
 
