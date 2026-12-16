@@ -224,6 +224,22 @@ to avoid automatically sending a duplicate.
 starting the updated pair. Startup applies migration `20261214_0002`.
 Older binaries expect the previous schema revision.
 
+### Monitor scheduled messages
+
+Use an administrator login token to call `GET /v1/schedules`. The response
+contains only schedules for sessions owned by the signed-in user. API keys
+cannot access the list. Filter by agent name with `agent` (case-insensitive
+substring) or use `state` with `active`, `paused`, `dispatching`, `failed`,
+`completed`, `attention` or `all`. Pages use `offset` and `limit` (default
+25, maximum 100).
+
+For example, `GET /v1/schedules?state=attention&agent=atlas` returns failed
+dispatches, dispatches pending for over five minutes, and schedules whose
+last run failed or was lost. Check `last_run_status` separately from the
+schedule state. A recurring schedule can stay active after a run fails.
+Pause applies only to active schedules. If the state changed, the endpoint
+returns HTTP 409 so the caller can refresh before taking another action.
+
 ## Local development
 
 ```bash

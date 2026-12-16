@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 from moiraweave_shared.control_plane import connect_postgres_control_plane, utc_now_iso
 
+from app.config import get_settings
 from app.routes.schedules import dispatch_one
 
 if TYPE_CHECKING:
@@ -36,6 +37,18 @@ async def test_schedule_validation_and_ownership(
         assert (await auth_client.put(path, json={**body, **change})).status_code == 422
     assert (await auth_client.put(path, json=body)).status_code == 403
     assert (await auth_client.delete(path)).status_code == 403
+
+
+async def test_schedule_overview_requires_admin_login(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MOIRA_API_KEYS", "local-test-key:testuser:admin")
+    get_settings.cache_clear()
+    assert (await client.get("/v1/schedules")).status_code == 401
+    result = await client.get(
+        "/v1/schedules", headers={"Authorization": "Bearer local-test-key"}
+    )
+    assert result.status_code == 403
 
 
 @pytest.mark.skipif(
@@ -66,6 +79,45 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
         }
         assert (await auth_client.put(path, json=body)).status_code == 200
         assert (await auth_client.post(path + "/pause")).json()["state"] == "paused"
+        overview = "/v1/schedules"
+        assert (await auth_client.post(path + "/pause")).status_code == 409
+        other = str(uuid4())
+        await db.create_agent_session(
+            other, "timer", "other", metadata={}, created_at=utc_now_iso()
+        )
+        await db.pool.execute(
+            """INSERT INTO session_schedules
+            (session_id,revision,message,next_at,state)
+            VALUES ($1,$2,'private',now(),'paused')""",
+            other,
+            uuid4(),
+        )
+        items = (await auth_client.get(overview + "?state=paused&agent=TIM")).json()
+        assert [item["session_id"] for item in items] == [sid]
+        assert items[0]["needs_attention"] is False
+        for suffix in (
+            "?agent=missing",
+            "?state=active",
+            "?offset=1",
+            "?state=attention",
+        ):
+            assert (await auth_client.get(overview + suffix)).json() == []
+        assert (await auth_client.get(overview + "?limit=101")).status_code == 422
+        await db.pool.execute(
+            "UPDATE session_schedules SET state='dispatching',last_at=now() WHERE session_id=$1",
+            sid,
+        )
+        assert (await auth_client.get(overview + "?state=attention")).json() == []
+        await db.pool.execute(
+            "UPDATE session_schedules SET last_at=now()-interval '6 minutes' WHERE session_id=$1",
+            sid,
+        )
+        assert (await auth_client.get(overview + "?state=attention")).json()[0][
+            "state"
+        ] == "dispatching"
+        assert (await auth_client.post(path + "/pause")).status_code == 409
+        await auth_client.put(path, json=body)
+        await auth_client.post(path + "/pause")
         due = "UPDATE session_schedules SET next_at=now()-interval '25 hours' WHERE session_id=$1"
         await db.pool.execute(due, sid)
         assert not await dispatch_one(api_app)
@@ -81,6 +133,16 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
         result = (await auth_client.get(path)).json()
         assert result["state"] == "active" and result["last_run_id"]
         assert len(await db.list_agent_messages(sid)) == 1
+        items = (await auth_client.get(overview)).json()
+        assert items[0]["last_run_id"] == result["last_run_id"]
+        assert items[0]["last_run_status"] == "queued"
+        await db.pool.execute(
+            "UPDATE runs SET status='failed' WHERE run_id=$1", result["last_run_id"]
+        )
+        assert (await auth_client.get(overview + "?state=attention")).json()[0][
+            "state"
+        ] == "active"
+
         assert (
             await auth_client.put(path, json={**body, "every_minutes": None})
         ).status_code == 200
@@ -93,6 +155,9 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
         await db.update_user("testuser", role="viewer")
         assert await dispatch_one(api_app)
         assert (await auth_client.get(path)).json()["state"] == "failed"
+        assert (await auth_client.get(overview + "?state=attention")).json()[0][
+            "state"
+        ] == "failed"
         assert len(await db.list_agent_messages(sid)) == 2
         assert (await auth_client.delete(path)).status_code == 200
         assert (await auth_client.get(path)).json() is None
