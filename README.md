@@ -233,10 +233,25 @@ substring) or use `state` with `active`, `paused`, `dispatching`, `failed`,
 `completed`, `attention` or `all`. Pages use `offset` and `limit` (default
 25, maximum 100).
 
-For example, `GET /v1/schedules?state=attention&agent=atlas` returns failed
-dispatches, dispatches pending for over five minutes, and schedules whose
-last run failed or was lost. Check `last_run_status` separately from the
-schedule state. A recurring schedule can stay active after a run fails.
+Use `GET /v1/schedules/attention` for a lightweight count such as
+`{"count":2}`. This endpoint uses the same ownership and authentication
+rules as the list. It counts each schedule once and omits message content.
+
+Use `GET /v1/schedules?state=attention` to investigate. The first matching
+condition below sets `attention_reason`. Healthy schedules return null.
+
+| Reason | Condition |
+| --- | --- |
+| `dispatch_failed` | The gateway failed to dispatch the message. |
+| `dispatch_stalled` | Delivery has been unconfirmed for over five minutes or has no start time. |
+| `overdue` | The next active delivery is more than five minutes late. |
+| `queue_stalled` | The last run is still queued more than five minutes after creation. |
+| `run_failed` | The last run failed. |
+| `run_lost` | The last run was marked lost. |
+
+This view tracks the current schedule and its most recent run. Check
+`last_run_status` separately from the schedule state. A recurring schedule
+can stay active after a run fails. Use run history for older failures.
 Pause applies only to active schedules. If the state changed, the endpoint
 returns HTTP 409 so the caller can refresh before taking another action.
 
