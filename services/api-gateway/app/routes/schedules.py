@@ -26,6 +26,11 @@ SESSION_PATH = "/v1/agents/{name}/sessions/{session_id}/schedule"
 log = logging.getLogger(__name__)
 
 
+class ResumeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    next_at: AwareDatetime
+
+
 class ScheduleInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     message: str = Field(min_length=1, max_length=8000)
@@ -201,6 +206,39 @@ async def pause_schedule(
         raise HTTPException(409, "Schedule is no longer active. Refresh and try again.")
     await _audit(plane, user, "schedule.paused", "agent_session", str(session_id))
     return schedule(row)
+
+
+@router.post(SESSION_PATH + "/resume")
+async def resume_schedule(
+    name: str,
+    session_id: UUID,
+    body: ResumeInput,
+    request: Request,
+    plane: ControlPlane,
+    user: AdminUser,
+) -> dict[str, str]:
+    await authorize(name, session_id, plane, user)
+    if body.next_at <= datetime.now(UTC):
+        raise HTTPException(422, "Choose a future start time.")
+    pool = request.app.state.control_plane.pool
+    resumed = await pool.fetchval(
+        """UPDATE session_schedules SET state='active', revision=$2, next_at=$3
+        WHERE session_id=$1 AND state='paused' AND $3 > clock_timestamp()
+        RETURNING next_at""",
+        session_id,
+        uuid4(),
+        body.next_at,
+    )
+    if not resumed:
+        if not await pool.fetchval(
+            "SELECT 1 FROM session_schedules WHERE session_id=$1", session_id
+        ):
+            raise HTTPException(404, "Schedule not found.")
+        raise HTTPException(
+            409, "Refresh the schedule and choose a future time for a paused delivery."
+        )
+    await _audit(plane, user, "schedule.resumed", "agent_session", str(session_id))
+    return {"state": "active", "next_at": resumed.isoformat()}
 
 
 @router.delete(SESSION_PATH)
