@@ -214,6 +214,11 @@ Omit `every_minutes` for one delivery. Intervals are fixed elapsed minutes
 POST to the same path with `/pause` appended to pause. DELETE removes the
 schedule. Neither action cancels a message already claimed for delivery.
 
+To resume a paused schedule without resending the message, POST
+`{"next_at":"2030-01-03T09:00:00Z"}` to the same path with `/resume` appended.
+Choose a future time with an explicit UTC offset. The interval and previous
+run stay intact. Missed deliveries are skipped. A second resume returns 409.
+
 After downtime, the gateway sends one overdue message and skips missed repeats.
 A completed schedule means the run was queued. Check the run for its result.
 If dispatch fails or a gateway stops mid-delivery, check chat history before

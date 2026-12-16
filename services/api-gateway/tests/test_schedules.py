@@ -37,6 +37,9 @@ async def test_schedule_validation_and_ownership(
         assert (await auth_client.put(path, json={**body, **change})).status_code == 422
     assert (await auth_client.put(path, json=body)).status_code == 403
     assert (await auth_client.delete(path)).status_code == 403
+    assert (
+        await auth_client.post(path + "/resume", json={"next_at": body["next_at"]})
+    ).status_code == 403
 
 
 @pytest.mark.parametrize("endpoint", ["/v1/schedules", "/v1/schedules/attention"])
@@ -78,6 +81,9 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
             "next_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
             "every_minutes": 60,
         }
+        resume = path + "/resume"
+        restart = {"next_at": (datetime.now(UTC) + timedelta(days=2)).isoformat()}
+        assert (await auth_client.post(resume, json=restart)).status_code == 404
         assert (await auth_client.put(path, json=body)).status_code == 200
         assert (await auth_client.post(path + "/pause")).json()["state"] == "paused"
         overview = "/v1/schedules"
@@ -137,7 +143,26 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
         await db.pool.execute(due, sid)
         await check_alert(None)
         assert not await dispatch_one(api_app)
-        assert (await auth_client.put(path, json=body)).status_code == 200
+        for invalid in (
+            {"next_at": "2000-01-01T00:00:00Z"},
+            {"next_at": "2037-01-01T00:00:00"},
+            {**restart, "message": "replace"},
+        ):
+            assert (await auth_client.post(resume, json=invalid)).status_code == 422
+        results = await asyncio.gather(
+            *(auth_client.post(resume, json=restart) for _ in range(2))
+        )
+        assert sorted(r.status_code for r in results) == [200, 409]
+        assert next(r.json() for r in results if r.status_code == 200) == {
+            "state": "active",
+            **restart,
+        }
+        assert not await dispatch_one(api_app)
+        current = (await auth_client.get(path)).json()
+        assert current["message"] == body["message"] and current["every_minutes"] == 60
+        assert datetime.fromisoformat(current["next_at"]) == datetime.fromisoformat(
+            restart["next_at"]
+        )
         await db.pool.execute(due, sid)
         await check_alert("overdue")
         assert (
