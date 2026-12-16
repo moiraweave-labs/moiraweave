@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.config import get_settings
@@ -21,9 +21,8 @@ from app.routes.workloads import _audit, _authorize_agent_session, post_agent_me
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
-router = APIRouter(
-    prefix="/v1/agents/{name}/sessions/{session_id}/schedule", tags=["schedules"]
-)
+router = APIRouter(tags=["schedules"])
+SESSION_PATH = "/v1/agents/{name}/sessions/{session_id}/schedule"
 log = logging.getLogger(__name__)
 
 
@@ -40,6 +39,57 @@ class Schedule(ScheduleInput):
     last_at: datetime | None
 
 
+class ScheduleOverview(Schedule):
+    agent_name: str
+    session_id: UUID
+    last_run_status: str | None
+    needs_attention: bool
+
+
+@router.get("/v1/schedules")
+async def list_schedules(
+    request: Request,
+    user: AdminUser,
+    state: Literal[
+        "all", "active", "paused", "failed", "dispatching", "completed", "attention"
+    ] = "all",
+    agent: str = Query("", max_length=120),
+    limit: int = Query(25, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> list[ScheduleOverview]:
+    """List only the signed-in administrator's own scheduled conversations."""
+    if user.api_key_id:
+        raise HTTPException(403, "Use an administrator login.")
+    rows = await request.app.state.control_plane.pool.fetch(
+        """
+        WITH owned AS (
+            SELECT s.session_id, a.agent_name, s.message, s.next_at, s.every_minutes,
+                   s.state, s.last_at, s.last_run_id, r.status AS last_run_status,
+                   (s.state = 'failed' OR
+                    (s.state = 'dispatching' AND
+                     (s.last_at IS NULL OR s.last_at < now() - interval '5 minutes')) OR
+                    coalesce(r.status IN ('failed','lost'), false)) AS needs_attention
+            FROM session_schedules s
+            JOIN agent_sessions a ON a.session_id = s.session_id
+            LEFT JOIN runs r ON r.run_id = s.last_run_id AND r.session_id = s.session_id
+            WHERE a.user_subject = $1 AND strpos(lower(a.agent_name), lower($2)) > 0
+        )
+        SELECT * FROM owned
+        WHERE $3 = 'all' OR state = $3 OR ($3 = 'attention' AND needs_attention)
+        ORDER BY needs_attention DESC, (state = 'active') DESC,
+                 CASE WHEN state = 'active' THEN next_at END ASC,
+                 last_at DESC NULLS LAST, session_id
+        LIMIT $4 OFFSET $5
+        """,
+        user.subject,
+        agent.strip(),
+        state,
+        limit,
+        offset,
+    )
+    return [ScheduleOverview.model_validate(dict(row)) for row in rows]
+
+
 async def authorize(
     name: str, session_id: UUID, plane: ControlPlane, user: AdminUser
 ) -> None:
@@ -48,7 +98,7 @@ async def authorize(
         raise HTTPException(403, "Use an administrator login and your own session.")
 
 
-@router.get("")
+@router.get(SESSION_PATH)
 async def get_schedule(
     name: str, session_id: UUID, request: Request, plane: ControlPlane, user: AdminUser
 ) -> Schedule | None:
@@ -63,7 +113,7 @@ def schedule(row: Any) -> Schedule:
     return Schedule.model_validate({key: row[key] for key in Schedule.model_fields})
 
 
-@router.put("")
+@router.put(SESSION_PATH)
 async def save_schedule(
     name: str,
     session_id: UUID,
@@ -94,23 +144,28 @@ async def save_schedule(
     return schedule(row)
 
 
-@router.post("/pause")
+@router.post(SESSION_PATH + "/pause")
 async def pause_schedule(
     name: str, session_id: UUID, request: Request, plane: ControlPlane, user: AdminUser
 ) -> Schedule:
     await authorize(name, session_id, plane, user)
     row = await request.app.state.control_plane.pool.fetchrow(
-        "UPDATE session_schedules SET state='paused', revision=$2 WHERE session_id=$1 RETURNING *",
+        """UPDATE session_schedules SET state='paused', revision=$2
+        WHERE session_id=$1 AND state='active' RETURNING *""",
         session_id,
         uuid4(),
     )
     if not row:
-        raise HTTPException(404, "Schedule not found.")
+        if not await request.app.state.control_plane.pool.fetchval(
+            "SELECT 1 FROM session_schedules WHERE session_id=$1", session_id
+        ):
+            raise HTTPException(404, "Schedule not found.")
+        raise HTTPException(409, "Schedule is no longer active. Refresh and try again.")
     await _audit(plane, user, "schedule.paused", "agent_session", str(session_id))
     return schedule(row)
 
 
-@router.delete("")
+@router.delete(SESSION_PATH)
 async def delete_schedule(
     name: str, session_id: UUID, request: Request, plane: ControlPlane, user: AdminUser
 ) -> None:
