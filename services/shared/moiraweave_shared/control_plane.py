@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pydantic import BaseModel, Field
 
 from moiraweave_shared.alembic.control_plane_schema import (
-    CONTROL_PLANE_ALEMBIC_BASELINE,
+    CONTROL_PLANE_ALEMBIC_HEAD,
 )
 from moiraweave_shared.workloads import (
     WorkloadDefinition,
@@ -1407,13 +1407,15 @@ class PostgresControlPlaneRepository:
 
     async def init(self) -> None:
         async with self.pool.acquire() as conn:
-            revision = await conn.fetchval(
-                "SELECT version_num FROM alembic_version LIMIT 1"
-            )
-            if revision != CONTROL_PLANE_ALEMBIC_BASELINE:
+            revision = None
+            if await conn.fetchval("SELECT to_regclass('alembic_version')"):
+                revision = await conn.fetchval(
+                    "SELECT version_num FROM alembic_version LIMIT 1"
+                )
+            if revision != CONTROL_PLANE_ALEMBIC_HEAD:
                 raise RuntimeError(
                     "Control-plane schema is not migrated. "
-                    f"Expected Alembic revision {CONTROL_PLANE_ALEMBIC_BASELINE}, "
+                    f"Expected Alembic revision {CONTROL_PLANE_ALEMBIC_HEAD}, "
                     f"found {revision or 'none'}."
                 )
 

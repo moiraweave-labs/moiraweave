@@ -50,6 +50,16 @@ jobs:
     name: Lint, typecheck & test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: disposable
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -91,6 +101,9 @@ jobs:
           MYPYPATH="$SHARED_PATH" uv run --directory services/worker     mypy app/
 
       - name: Pytest
+        env:
+          MOIRAWEAVE_POSTGRES_MIGRATION_DSN: postgresql://postgres:disposable@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+          MOIRAWEAVE_POSTGRES_MIGRATION_DSN_IS_DISPOSABLE: "1"
         run: uv run pytest
 
       - name: Helm lint — moiraweave chart

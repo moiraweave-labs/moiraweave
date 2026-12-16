@@ -35,6 +35,8 @@ def do_run_migrations(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata)
 
     with context.begin_transaction():
+        # The gateway and worker may start against the same database together.
+        connection.exec_driver_sql("SELECT pg_advisory_xact_lock(640152403)")
         context.run_migrations()
 
 
