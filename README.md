@@ -48,7 +48,7 @@ uv tool installation of the CLI. Setup chooses free local ports. The demo
 works without a model or provider credentials.
 
 ```bash
-uv tool install --force --python 3.13 git+https://github.com/moiraweave-labs/moiraweave-cli.git@87c94efab41c2c1990f5616dd61399937ee15e1d
+uv tool install --force --python 3.13 git+https://github.com/moiraweave-labs/moiraweave-cli.git@60015bacf13474d8241f83fa4dbe8d924d9350ba
 moira setup my-moiraweave-workspace --defaults
 cd my-moiraweave-workspace
 docker compose pull api-gateway worker ui
