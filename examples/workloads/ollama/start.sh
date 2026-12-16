@@ -4,9 +4,12 @@ set -euo pipefail
 src="$(cd "$(dirname "$0")" && pwd)"
 test -f moiraweave.yaml && test -d .moiraweave/workloads || { echo "Run moira up first in this directory." >&2; exit 1; }
 export MODEL="${MODEL:-gemma4:12b}"
-export BIND="$(docker network inspect moiraweave-net --format '{{(index .IPAM.Config 0).Gateway}}')"
+network=$(docker compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["networks"]["moiraweave-net"]["name"])')
+BIND=$(docker network inspect "$network" --format '{{(index .IPAM.Config 0).Gateway}}')
+export BIND
 client_ip() {
-  docker inspect "$(docker compose ps -q "$1")" --format '{{(index .NetworkSettings.Networks "moiraweave-net").IPAddress}}'
+  docker inspect "$(docker compose ps -q "$1")" --format '{{json .NetworkSettings.Networks}}' |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]]["IPAddress"])' "$network"
 }
 worker=$(client_ip worker)
 gateway=$(client_ip api-gateway)

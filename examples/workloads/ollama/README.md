@@ -20,8 +20,8 @@ MODEL=gemma4:12b /path/to/moiraweave/examples/workloads/ollama/start.sh
 ```
 
 Leave this terminal open. The script writes the `local-assistant` manifest
-into the workspace, resolves the Docker bridge address and listens on that
-address at port 18765. It limits clients to the worker, gateway and bridge
+into the workspace, reads the network name from Docker Compose and listens on the
+bridge address at port 18765. It limits clients to the worker, gateway and bridge
 addresses. It does not expose Ollama to the network. The adapter has no user
 authentication or TLS. Keep it off public and shared networks.
 
