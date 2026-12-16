@@ -44,6 +44,54 @@ class ScheduleOverview(Schedule):
     session_id: UUID
     last_run_status: str | None
     needs_attention: bool
+    attention_reason: (
+        Literal[
+            "dispatch_failed",
+            "dispatch_stalled",
+            "overdue",
+            "queue_stalled",
+            "run_failed",
+            "run_lost",
+        ]
+        | None
+    )
+
+
+# Use the same priority and ownership rules for the badge and the detailed list.
+# A single schedule may have a failed previous run and a late next delivery.
+_OWNED = """
+    WITH owned AS (
+        SELECT s.session_id, a.agent_name, s.message, s.next_at, s.every_minutes,
+               s.state, s.last_at, s.last_run_id, r.status AS last_run_status,
+               CASE
+                 WHEN s.state = 'failed' THEN 'dispatch_failed'
+                 WHEN s.state = 'dispatching' AND
+                      (s.last_at IS NULL OR s.last_at < now() - interval '5 minutes')
+                      THEN 'dispatch_stalled'
+                 WHEN s.state = 'active' AND s.next_at < now() - interval '5 minutes'
+                      THEN 'overdue'
+                 WHEN r.status = 'queued' AND r.created_at < now() - interval '5 minutes'
+                      THEN 'queue_stalled'
+                 WHEN r.status = 'failed' THEN 'run_failed'
+                 WHEN r.status = 'lost' THEN 'run_lost'
+               END AS attention_reason
+        FROM session_schedules s
+        JOIN agent_sessions a ON a.session_id = s.session_id
+        LEFT JOIN runs r ON r.run_id = s.last_run_id AND r.session_id = s.session_id
+        WHERE a.user_subject = $1
+    )
+"""
+
+
+@router.get("/v1/schedules/attention")
+async def schedule_attention(request: Request, user: AdminUser) -> dict[str, int]:
+    """Count personal incidents without returning prompts or run details."""
+    if user.api_key_id:
+        raise HTTPException(403, "Use an administrator login.")
+    count = await request.app.state.control_plane.pool.fetchval(
+        _OWNED + "SELECT count(attention_reason) FROM owned", user.subject
+    )
+    return {"count": count}
 
 
 @router.get("/v1/schedules")
@@ -61,21 +109,11 @@ async def list_schedules(
     if user.api_key_id:
         raise HTTPException(403, "Use an administrator login.")
     rows = await request.app.state.control_plane.pool.fetch(
-        """
-        WITH owned AS (
-            SELECT s.session_id, a.agent_name, s.message, s.next_at, s.every_minutes,
-                   s.state, s.last_at, s.last_run_id, r.status AS last_run_status,
-                   (s.state = 'failed' OR
-                    (s.state = 'dispatching' AND
-                     (s.last_at IS NULL OR s.last_at < now() - interval '5 minutes')) OR
-                    coalesce(r.status IN ('failed','lost'), false)) AS needs_attention
-            FROM session_schedules s
-            JOIN agent_sessions a ON a.session_id = s.session_id
-            LEFT JOIN runs r ON r.run_id = s.last_run_id AND r.session_id = s.session_id
-            WHERE a.user_subject = $1 AND strpos(lower(a.agent_name), lower($2)) > 0
-        )
-        SELECT * FROM owned
-        WHERE $3 = 'all' OR state = $3 OR ($3 = 'attention' AND needs_attention)
+        _OWNED
+        + """
+        SELECT *, attention_reason IS NOT NULL AS needs_attention FROM owned
+        WHERE strpos(lower(agent_name), lower($2)) > 0
+          AND ($3 = 'all' OR state = $3 OR ($3 = 'attention' AND attention_reason IS NOT NULL))
         ORDER BY needs_attention DESC, (state = 'active') DESC,
                  CASE WHEN state = 'active' THEN next_at END ASC,
                  last_at DESC NULLS LAST, session_id

@@ -39,14 +39,15 @@ async def test_schedule_validation_and_ownership(
     assert (await auth_client.delete(path)).status_code == 403
 
 
+@pytest.mark.parametrize("endpoint", ["/v1/schedules", "/v1/schedules/attention"])
 async def test_schedule_overview_requires_admin_login(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    endpoint: str, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MOIRA_API_KEYS", "local-test-key:testuser:admin")
     get_settings.cache_clear()
-    assert (await client.get("/v1/schedules")).status_code == 401
+    assert (await client.get(endpoint)).status_code == 401
     result = await client.get(
-        "/v1/schedules", headers={"Authorization": "Bearer local-test-key"}
+        endpoint, headers={"Authorization": "Bearer local-test-key"}
     )
     assert result.status_code == 403
 
@@ -92,6 +93,19 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
             other,
             uuid4(),
         )
+
+        async def check_alert(reason: str | None) -> None:
+            summary = await auth_client.get(overview + "/attention")
+            assert summary.json() == {"count": int(reason is not None)}
+            alerts = (await auth_client.get(overview + "?state=attention")).json()
+            assert [item["attention_reason"] for item in alerts] == (
+                [reason] if reason else []
+            )
+
+        await db.pool.execute(
+            "UPDATE session_schedules SET state='failed' WHERE session_id=$1", other
+        )
+        await check_alert(None)
         items = (await auth_client.get(overview + "?state=paused&agent=TIM")).json()
         assert [item["session_id"] for item in items] == [sid]
         assert items[0]["needs_attention"] is False
@@ -115,14 +129,17 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
         assert (await auth_client.get(overview + "?state=attention")).json()[0][
             "state"
         ] == "dispatching"
+        await check_alert("dispatch_stalled")
         assert (await auth_client.post(path + "/pause")).status_code == 409
         await auth_client.put(path, json=body)
         await auth_client.post(path + "/pause")
         due = "UPDATE session_schedules SET next_at=now()-interval '25 hours' WHERE session_id=$1"
         await db.pool.execute(due, sid)
+        await check_alert(None)
         assert not await dispatch_one(api_app)
         assert (await auth_client.put(path, json=body)).status_code == 200
         await db.pool.execute(due, sid)
+        await check_alert("overdue")
         assert (
             sum(await asyncio.gather(*(dispatch_one(api_app) for _ in range(4)))) == 1
         )
@@ -136,12 +153,26 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
         items = (await auth_client.get(overview)).json()
         assert items[0]["last_run_id"] == result["last_run_id"]
         assert items[0]["last_run_status"] == "queued"
+        await check_alert(None)
+        await db.pool.execute(
+            "UPDATE runs SET created_at=now()-interval '6 minutes' WHERE run_id=$1",
+            result["last_run_id"],
+        )
+        await check_alert("queue_stalled")
+        await db.pool.execute(
+            "UPDATE runs SET status='running' WHERE run_id=$1", result["last_run_id"]
+        )
+        await check_alert(None)
+        await db.pool.execute(
+            "UPDATE runs SET status='lost' WHERE run_id=$1", result["last_run_id"]
+        )
+        await check_alert("run_lost")
         await db.pool.execute(
             "UPDATE runs SET status='failed' WHERE run_id=$1", result["last_run_id"]
         )
-        assert (await auth_client.get(overview + "?state=attention")).json()[0][
-            "state"
-        ] == "active"
+        await check_alert("run_failed")
+        await db.pool.execute(due, sid)
+        await check_alert("overdue")
 
         assert (
             await auth_client.put(path, json={**body, "every_minutes": None})
@@ -158,8 +189,10 @@ async def test_real_schedules(auth_client: AsyncClient, api_app: FastAPI) -> Non
         assert (await auth_client.get(overview + "?state=attention")).json()[0][
             "state"
         ] == "failed"
+        await check_alert("dispatch_failed")
         assert len(await db.list_agent_messages(sid)) == 2
         assert (await auth_client.delete(path)).status_code == 200
         assert (await auth_client.get(path)).json() is None
+        await check_alert(None)
     finally:
         await db.close()
