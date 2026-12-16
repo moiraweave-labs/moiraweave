@@ -146,13 +146,21 @@ values. For a trusted external server, follow the [inventory walkthrough](exampl
 Operators configure server addresses and permitted tools. Administrators select
 a subset for each agent. The browser only receives server aliases and tool names.
 
-## Ask questions about a document
+## Ask questions about session documents
 
 Sign in as an administrator and open your own Ollama or OpenAI-compatible
-agent session with MCP tools disabled. Select **Document** and attach one
-UTF-8 `.txt` or `.md` file of up to 32,000 characters. Ask a specific
-question about the file. Expand the filename under your question to compare
-the numbered excerpts with the model's answer. Models can cite incorrectly.
+agent session with MCP tools disabled. Select **Document** and choose up to
+eight files together. Use unique names and keep the combined text under
+32,000 characters. Selecting a replacement set replaces all previous files.
+
+The console reads UTF-8 text, Markdown and PDFs with selectable text.
+It extracts PDF text in the browser and sends the file name and extracted
+text to the gateway. Each PDF can contain up to 100 pages and weigh up to
+10 MB. Unlock protected PDFs and run OCR on scanned pages before attaching.
+
+Ask a question and expand the source below it. Compare the numbered
+excerpts with the answer. A citation like `[2]` identifies a section,
+not a page number. Models can cite incorrectly.
 
 Each direct or scheduled question sends up to three matching excerpts to
 the configured model provider. Use only material you can share with that
@@ -169,8 +177,15 @@ case-insensitive keyword overlap. Replace the file to change retrieval mode.
 Use an administrator login token with
 `/v1/agents/{name}/sessions/{session_id}/document`. PUT accepts
 `{"name":"guide.md","text":"The review window is 14 days."}`.
-GET returns the file name, section count and search mode, or null.
-DELETE removes the active document. The API stores text and vectors in
+For multiple files, PUT a single JSON object with a `documents` array.
+Pass extracted text for PDFs. For example, use the following payload.
+
+```json
+{"documents":[{"name":"guide.md","text":"Review requests on Fridays."},{"name":"policy.pdf","text":"Page 1\nThe review window is 14 days."}]}
+```
+
+GET returns a summary with section count, search mode and file names for
+multi-file sessions, or null. DELETE removes the full set. The API stores text and vectors in
 PostgreSQL and ranks only the session's sections, independently of the
 Qdrant search endpoint.
 

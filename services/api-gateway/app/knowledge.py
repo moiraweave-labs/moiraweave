@@ -1,4 +1,4 @@
-"""Bounded retrieval over one session document. Embeddings stay local."""
+"""Bounded retrieval over a session library. Embeddings stay local."""
 
 import asyncio
 import re
@@ -7,17 +7,30 @@ from typing import Any
 
 from fastapi import HTTPException
 from fastembed import TextEmbedding
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.config import get_settings
 
 
 class Document(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     name: str = Field(
-        min_length=1, max_length=120, pattern=r"^[^/\\\x00-\x1f]+\.(txt|md)$"
+        min_length=1, max_length=120, pattern=r"(?i)^[^/\\\x00-\x1f]+\.(txt|md|pdf)$"
     )
     text: str = Field(min_length=1, max_length=32000, pattern=r"^[^\x00]+$")
+
+
+class Library(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    documents: list[Document] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def check_files(self) -> "Library":
+        if sum(len(d.text) for d in self.documents) > 32000:
+            raise ValueError("Use up to 32,000 characters across all documents.")
+        if len({d.name.casefold() for d in self.documents}) != len(self.documents):
+            raise ValueError("Use unique file names.")
+        return self
 
 
 @lru_cache(maxsize=1)
@@ -43,15 +56,22 @@ async def embed(
             raise HTTPException(503, "Document embedding model unavailable.") from exc
 
 
-async def index_document(body: Document) -> dict[str, Any]:
+async def index_document(body: Document | Library) -> dict[str, Any]:
     model = get_settings().embedding_model
+    documents = body.documents if isinstance(body, Library) else [body]
     chunks = []
-    for start in range(0, len(body.text), 800):
-        chunks.append(body.text[start : start + 900])
-        if start + 900 >= len(body.text):
-            break
+    sources = []
+    for doc in documents:
+        for start in range(0, len(doc.text), 800):
+            chunks.append(doc.text[start : start + 900])
+            sources.append(doc.name)
+            if start + 900 >= len(doc.text):
+                break
     return {
-        "name": body.name,
+        "name": documents[0].name
+        if len(documents) == 1
+        else f"{len(documents)} documents",
+        "sources": sources,
         "chunks": chunks,
         "model": model,
         "vectors": await embed(model, chunks) if model else [],
@@ -61,7 +81,9 @@ async def index_document(body: Document) -> dict[str, Any]:
 def summary(doc: dict[str, Any] | None) -> dict[str, Any] | None:
     if not doc:
         return None
+    names = list(dict.fromkeys(doc.get("sources", [])))
     return {
+        **({"files": names} if len(names) > 1 else {}),
         "name": doc["name"],
         "sections": len(doc["chunks"]),
         "mode": "semantic" if doc["model"] else "keyword",
@@ -84,4 +106,13 @@ async def retrieve(doc: dict[str, Any], question: str) -> list[dict[str, Any]]:
             for chunk in doc["chunks"]
         ]
     best = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:3]
-    return [{"section": i + 1, "text": doc["chunks"][i]} for i in best if scores[i] > 0]
+    multiple = len(set(doc.get("sources", []))) > 1
+    return [
+        {
+            "section": i + 1,
+            "text": doc["chunks"][i],
+            **({"file": doc["sources"][i]} if multiple else {}),
+        }
+        for i in best
+        if scores[i] > 0
+    ]
