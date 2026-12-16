@@ -2772,3 +2772,42 @@ async def test_external_mcp_permissions(
     )
     malformed = await auth_client.get("/v1/mcp-servers")
     assert malformed.status_code == 503 and "secret" not in malformed.text
+
+
+async def test_session_document_isolation(
+    auth_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_redis: FakeRedis,
+    control_plane: InMemoryControlPlaneRepository,
+) -> None:
+    monkeypatch.setenv("MOIRA_OLLAMA_URL", "http://ollama:11434")
+    monkeypatch.setenv("EMBEDDING_MODEL", "")
+    body = {"name": "reader", "provider": "ollama", "model": "test"}
+    assert (await auth_client.post("/v1/model-agents", json=body)).status_code == 201
+    root = "/v1/agents/reader/sessions"
+    paths = [
+        root + "/" + (await auth_client.post(root, json={})).json()["session_id"]
+        for _ in range(2)
+    ]
+    path = paths[0] + "/document"
+    data = {"name": "guide.md", "text": "Mercurio tiene prioridad."}
+    for change in ({"name": "bad.pdf"}, {"text": " "}, {"text": "a" * 32001}):
+        assert (await auth_client.put(path, json={**data, **change})).status_code == 422
+    result = await auth_client.put(path, json=data)
+    assert result.json() == {"name": "guide.md", "sections": 1, "mode": "keyword"}
+    assert (await auth_client.get(paths[1] + "/document")).json() is None
+    for target in paths:
+        result = await auth_client.post(
+            target + "/messages", json={"message": "¿Qué prioridad tiene Mercurio?"}
+        )
+        assert result.status_code == 202
+    entries = await fake_redis.xrange(RUN_STREAM)
+    assert json.loads(entries[-2][1]["payload"])["reference_sections"] == [
+        {"section": 1, "text": data["text"]}
+    ]
+    assert "reference_sections" not in json.loads(entries[-1][1]["payload"])
+    assert (await auth_client.delete(path)).status_code == 200
+    assert (await auth_client.get(path)).json() is None
+    sid = paths[1].split("/")[-1]
+    control_plane.sessions[sid].user = "another-user"
+    assert (await auth_client.put(paths[1] + "/document", json=data)).status_code == 403
