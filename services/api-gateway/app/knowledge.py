@@ -1,6 +1,7 @@
 """Bounded retrieval over a session library. Embeddings stay local."""
 
 import asyncio
+import math
 import re
 from functools import lru_cache
 from typing import Any
@@ -60,11 +61,14 @@ async def index_document(body: Document | Library) -> dict[str, Any]:
     model = get_settings().embedding_model
     documents = body.documents if isinstance(body, Library) else [body]
     chunks = []
+    passages = []
     sources = []
     for doc in documents:
+        title = re.sub(r"[-_]+", " ", doc.name.rsplit(".", 1)[0]).strip()
         for start in range(0, len(doc.text), 800):
             chunks.append(doc.text[start : start + 900])
             sources.append(doc.name)
+            passages.append(f"{title}\n{chunks[-1]}" if title else chunks[-1])
             if start + 900 >= len(doc.text):
                 break
     return {
@@ -74,7 +78,7 @@ async def index_document(body: Document | Library) -> dict[str, Any]:
         "sources": sources,
         "chunks": chunks,
         "model": model,
-        "vectors": await embed(model, chunks) if model else [],
+        "vectors": await embed(model, passages) if model else [],
     }
 
 
@@ -90,15 +94,21 @@ def summary(doc: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def cosine(left: list[float], right: list[float]) -> float:
+    # FastEmbed encoders do not all return unit vectors.
+    scale = math.hypot(*left) * math.hypot(*right)
+    return (
+        sum(a * b for a, b in zip(left, right, strict=True)) / scale if scale else 0.0
+    )
+
+
 async def retrieve(doc: dict[str, Any], question: str) -> list[dict[str, Any]]:
     model = doc["model"]
     if model:
         if model != get_settings().embedding_model:
             raise HTTPException(409, "Embedding model changed. Replace the document.")
         vector = (await embed(model, [question], query=True))[0]
-        scores = [
-            sum(a * b for a, b in zip(vector, v, strict=True)) for v in doc["vectors"]
-        ]
+        scores = [cosine(vector, v) for v in doc["vectors"]]
     else:
         words = set(re.findall(r"\w+", question.casefold()))
         scores = [
