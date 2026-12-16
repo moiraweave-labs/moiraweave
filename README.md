@@ -146,6 +146,36 @@ values. For a trusted external server, follow the [inventory walkthrough](exampl
 Operators configure server addresses and permitted tools. Administrators select
 a subset for each agent. The browser only receives server aliases and tool names.
 
+## Schedule a message
+
+Sign in as an administrator, open your own agent session and select **Schedule**.
+Choose a future time and an optional repeat interval. The gateway sends the
+message through the normal chat pipeline, with the session history and tools.
+Closing the browser has no effect. Keep the gateway and worker running.
+
+Each session has one schedule. Use a login token with
+`/v1/agents/{name}/sessions/{session_id}/schedule`. GET returns the schedule
+or null. PUT creates, replaces or resumes it with a body like this one.
+
+```json
+{"message":"Summarize new activity in this chat.","next_at":"2030-01-02T09:00:00Z","every_minutes":1440}
+```
+
+Omit `every_minutes` for one delivery. Intervals are fixed elapsed minutes
+(1–525600), so the local hour can change with daylight saving time.
+POST to the same path with `/pause` appended to pause. DELETE removes the
+schedule. Neither action cancels a message already claimed for delivery.
+
+After downtime, the gateway sends one overdue message and skips missed repeats.
+A completed schedule means the run was queued. Check the run for its result.
+If dispatch fails or a gateway stops mid-delivery, check chat history before
+saving a new time. The gateway leaves interrupted deliveries in `dispatching`
+to avoid automatically sending a duplicate.
+
+**Upgrade** Back up PostgreSQL and stop older gateways and workers before
+starting the updated pair. Startup applies migration `20261214_0002`.
+Older binaries expect the previous schema revision.
+
 ## Local development
 
 ```bash

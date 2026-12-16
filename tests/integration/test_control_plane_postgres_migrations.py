@@ -7,7 +7,7 @@ from typing import Any
 import asyncpg  # type: ignore[import-untyped]
 import pytest
 from moiraweave_shared.alembic.control_plane_schema import (
-    CONTROL_PLANE_ALEMBIC_BASELINE,
+    CONTROL_PLANE_ALEMBIC_HEAD,
     CONTROL_PLANE_MIGRATIONS,
 )
 from moiraweave_shared.alembic_runner import upgrade_control_plane
@@ -131,7 +131,7 @@ async def test_postgres_upgrade_from_empty_database_creates_expected_schema() ->
 
     assert (
         await _fetchval("SELECT version_num FROM alembic_version LIMIT 1")
-        == CONTROL_PLANE_ALEMBIC_BASELINE
+        == CONTROL_PLANE_ALEMBIC_HEAD
     )
     assert {
         "workloads",
@@ -139,6 +139,7 @@ async def test_postgres_upgrade_from_empty_database_creates_expected_schema() ->
         "run_events",
         "artifacts",
         "agent_sessions",
+        "session_schedules",
         "agent_messages",
         "deployments",
         "deployment_operations",
@@ -185,7 +186,7 @@ async def test_postgres_upgrade_from_existing_baseline_schema_stamps_alembic() -
 
     assert (
         await _fetchval("SELECT version_num FROM alembic_version LIMIT 1")
-        == CONTROL_PLANE_ALEMBIC_BASELINE
+        == CONTROL_PLANE_ALEMBIC_HEAD
     )
     assert (
         await _fetchval(
@@ -207,7 +208,7 @@ async def test_postgres_upgrade_is_idempotent() -> None:
 
     assert (
         await _fetchval("SELECT version_num FROM alembic_version LIMIT 1")
-        == CONTROL_PLANE_ALEMBIC_BASELINE
+        == CONTROL_PLANE_ALEMBIC_HEAD
     )
     assert await _fetchval("SELECT count(*) FROM control_plane_migrations") == len(
         CONTROL_PLANE_MIGRATIONS

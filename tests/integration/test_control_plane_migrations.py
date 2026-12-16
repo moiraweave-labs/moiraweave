@@ -6,7 +6,7 @@ import pytest
 from alembic.script import ScriptDirectory
 from moiraweave_shared.alembic_runner import alembic_config, to_sqlalchemy_async_url
 from moiraweave_shared.control_plane import (
-    CONTROL_PLANE_ALEMBIC_BASELINE,
+    CONTROL_PLANE_ALEMBIC_HEAD,
     PostgresControlPlaneRepository,
 )
 
@@ -35,11 +35,11 @@ def test_alembic_script_directory_exposes_control_plane_head() -> None:
         alembic_config("postgresql://user:pass@localhost/moira")
     )
 
-    assert script.get_current_head() == CONTROL_PLANE_ALEMBIC_BASELINE
+    assert script.get_current_head() == CONTROL_PLANE_ALEMBIC_HEAD
 
 
 def test_baseline_revision_runs_all_legacy_control_plane_migrations() -> None:
-    assert baseline.revision == CONTROL_PLANE_ALEMBIC_BASELINE
+    assert baseline.revision == "20260612_0001"
     assert [version for version, _ in baseline.CONTROL_PLANE_MIGRATIONS] == [
         1,
         2,
@@ -133,12 +133,15 @@ class _AuditQueryPool:
 
 
 async def test_postgres_repository_init_only_verifies_alembic_revision() -> None:
-    pool = _FakePool(CONTROL_PLANE_ALEMBIC_BASELINE)
+    pool = _FakePool(CONTROL_PLANE_ALEMBIC_HEAD)
     repo = PostgresControlPlaneRepository(pool)
 
     await repo.init()
 
-    assert pool.conn.executed == ["SELECT version_num FROM alembic_version LIMIT 1"]
+    assert pool.conn.executed == [
+        "SELECT to_regclass('alembic_version')",
+        "SELECT version_num FROM alembic_version LIMIT 1",
+    ]
 
 
 async def test_postgres_repository_init_fails_without_alembic_baseline() -> None:
